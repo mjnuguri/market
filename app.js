@@ -89,7 +89,8 @@ const fmtN = (v, d = 2) => v == null ? "—" : Number(v).toLocaleString("ko-KR",
 const cls = c => c > 0.00005 ? "up" : c < -0.00005 ? "dn" : "flat";
 const arrow = c => c > 0.00005 ? "▲" : c < -0.00005 ? "▼" : "–";
 const pct = c => `${arrow(c)} ${Math.abs(c * 100).toFixed(2)}%`;
-function curSym(q){ return q.cur === "KRW" ? "₩" : q.cur === "USD" ? "$" : q.cur === "JPY" ? "¥" : ""; }
+// 지수·환율·원자재 앞에는 통화 기호를 붙이지 않아요
+function curSym(q){ const s = String(q.sym || ""); if (s.startsWith("^") || s.endsWith("=X") || s.endsWith("=F")) return ""; return q.cur === "KRW" ? "₩" : q.cur === "USD" ? "$" : q.cur === "JPY" ? "¥" : ""; }
 function bigNum(v){ if (v == null) return "—"; const a = Math.abs(v); return a >= 1e12 ? (v / 1e12).toFixed(2) + "조" : a >= 1e8 ? (v / 1e8).toFixed(1) + "억" : a >= 1e4 ? (v / 1e4).toFixed(1) + "만" : v.toLocaleString("ko-KR"); }
 function toast(t){ const el = $("#toast"); el.textContent = t; el.classList.add("on"); clearTimeout(toast.t); toast.t = setTimeout(() => el.classList.remove("on"), 2200); }
 
