@@ -23,7 +23,7 @@ function nameOf(sym, q){ return NAMES[sym] || krName(sym) || US[sym] || (q && (q
 const SUGGEST = ["005930", "000660", "NVDA", "AAPL", "TSLA", "QQQ", "035420", "MSFT"];
 
 // ---------- 상태 ----------
-const S = { user: null, Q: {}, at: 0, watch: [], pf: [], pfEdit: null, pfSym: "", pfSug: [], view: "home", sym: null, range: "1d", type: "line", D: {}, search: "", sres: [], sel: 0, busy: false, authErr: "" };
+const S = { user: null, Q: {}, at: 0, watch: [], pf: [], alerts: [], alEdit: false, alSym: "", brief: null, briefBusy: false, pfEdit: null, pfSym: "", pfSug: [], view: "home", sym: null, range: "1d", type: "line", D: {}, search: "", sres: [], sel: 0, busy: false, authErr: "" };
 
 // ---------- 서버 ----------
 async function token(force){
@@ -41,12 +41,14 @@ const keyOf = (q) => q.req || q.sym;
 async function loadQuotes(){
   if (!S.user || S.busy) return; S.busy = true;
   try {
-    const j = await api({ symbols: [...new Set([...INDICES.map(x => x[0]), ...S.watch, ...S.pf.map(h => h.sym)])] });
+    const j = await api({ symbols: [...new Set([...INDICES.map(x => x[0]), ...S.watch, ...S.pf.map(h => h.sym), ...S.alerts.filter(a => a.on).map(a => a.sym)])] });
     (j.quotes || []).forEach(q => { S.Q[keyOf(q)] = q; if (q.sym) S.Q[q.sym] = q; });
     S.at = Date.now();
   } catch (e) { toast(e.message); }
   S.busy = false;
+  checkAlerts();
   if (S.view === "home") paintHome();
+  if (S.view === "alerts") paintAlerts();
   if (S.view === "pf") { paintPf(); pfSnapshot(); }
 }
 async function loadDetail(sym, range){
@@ -83,6 +85,25 @@ function pfCalc(){
   });
   rows.forEach(x => x.w = value && x.v ? x.v / value : 0);
   return { rows, value, cost, pl: value - cost, r: cost ? (value - cost) / cost : 0, today, todayR: value - today ? today / (value - today) : 0, ready };
+}
+// ---------- 가격 알림 (계정 user_metadata.market_alerts · Pulse나 Life Hub가 열려 있을 때 확인해요) ----------
+function readAlerts(){ const m = S.user && S.user.user_metadata && S.user.user_metadata.market_alerts; return Array.isArray(m) ? m : []; }
+async function saveAlerts(){ try { const { data } = await sb.auth.updateUser({ data: { market_alerts: S.alerts } }); if (data && data.user) S.user = data.user; } catch (e) { toast("저장하지 못했어요"); } }
+function notify(title, body){
+  toast(`🔔 ${title} · ${body}`);
+  try { if ("Notification" in window && Notification.permission === "granted") new Notification(title, { body, icon: "icons/icon-192.png", tag: "pulse-" + title }); } catch (e) {}
+}
+function checkAlerts(){
+  let hit = false;
+  for (const a of S.alerts) {
+    if (!a.on) continue;
+    const q = S.Q[a.sym]; if (!q || q.error || q.price == null) continue;
+    if (a.op === ">=" ? q.price >= a.price : q.price <= a.price) {
+      a.on = false; a.hitAt = new Date().toISOString(); a.hitPrice = q.price; hit = true;
+      notify(`${nameOf(a.sym, q)} ${a.op === ">=" ? "목표가 도달" : "하한가 도달"}`, `지금 ${curSym(q)}${fmtP(q, a.sym)} (알림 ${a.op === ">=" ? "≥" : "≤"} ${fmtN(a.price, decK(q, a.sym))})`);
+    }
+  }
+  if (hit) { saveAlerts(); const tb = $("#tabs"); if (tb) tb.outerHTML = tabsHtml(); }
 }
 function readWatch(){
   const m = S.user && S.user.user_metadata && S.user.user_metadata.market_watch;
@@ -139,10 +160,11 @@ function spark(a, c, h = 54){
 }
 
 // ---------- 화면: 홈 ----------
+function tabsHtml(){ return `<nav class="tabs" id="tabs" aria-label="메뉴"><a href="#/" aria-current="${S.view === "home" || S.view === "detail"}">마켓</a><a href="#/pf" aria-current="${S.view === "pf"}">포트폴리오</a><a href="#/alerts" aria-current="${S.view === "alerts"}">알림${S.alerts.filter(a => a.on).length ? ` <b class="badge">${S.alerts.filter(a => a.on).length}</b>` : ""}</a></nav>`; }
 function topHtml(){
   return `<header class="glass top">
     <a class="brand" href="#/" aria-label="Pulse 홈"><img src="icons/icon-192.png" alt=""><span><b class="word">Pulse<i aria-hidden="true"></i></b><span class="hud">KR · US MARKETS</span></span></a>
-    <div class="mid"><nav class="tabs" aria-label="메뉴"><a href="#/" aria-current="${S.view !== "pf"}">마켓</a><a href="#/pf" aria-current="${S.view === "pf"}">포트폴리오</a></nav><div class="sess" id="sess">${sessions()}</div></div>
+    <div class="mid">${tabsHtml()}<div class="sess" id="sess">${sessions()}</div></div>
     <div class="search"><span aria-hidden="true">⌕</span><input id="q" placeholder="종목 검색: 삼성전자, NVDA, 005930…" autocomplete="off" value="${esc(S.search)}"><div id="sres"></div></div>
   </header>`;
 }
@@ -171,6 +193,7 @@ function watchHtml(){
 function homeHtml(){
   const t = S.at ? new Date(S.at) : null;
   return `${topHtml()}
+  <section class="glass brief" id="brief"></section>
   <div class="sec-h"><h2>주요 지수</h2><span class="note">${t ? `<b class="num">${pad(t.getHours())}:${pad(t.getMinutes())}</b> 기준 · ` : ""}15~20분 지연</span></div>
   <div class="tiles" id="idx1">${INDICES.filter(x => x[3]).map(tileHtml).join("")}</div>
   <div class="sec-h"><h2>환율 · 원자재 · 기타</h2></div>
@@ -199,7 +222,7 @@ function detailHtml(){
   return `${topHtml()}
   <button class="back" data-go="">‹ 홈</button>
   <div class="d-head"><div><h1 class="d-name">${esc(nameOf(sym, q))}</h1><div class="d-sub">${esc(sym)}${q && q.name && nameOf(sym, q) !== q.name ? " · " + esc(q.name) : ""}</div></div>
-    <div class="row-btns"><a class="star" href="#/pf?add=${encodeURIComponent(sym)}">＋ 보유 종목에 추가</a><button class="star${on ? " on" : ""}" data-star="${esc(sym)}">${on ? "★ 관심 종목" : "☆ 관심 종목 담기"}</button></div></div>
+    <div class="row-btns"><a class="star" href="#/alerts?add=${encodeURIComponent(sym)}">🔔 가격 알림</a><a class="star" href="#/pf?add=${encodeURIComponent(sym)}">＋ 보유 종목에 추가</a><button class="star${on ? " on" : ""}" data-star="${esc(sym)}">${on ? "★ 관심 종목" : "☆ 관심 종목 담기"}</button></div></div>
   <div id="dhead">${headHtml()}</div>
   <section class="glass chart-box">
     <div class="ctrl"><div class="seg" role="group" aria-label="기간">${RANGES.map(([k, l]) => `<button data-range="${k}" aria-pressed="${S.range === k}">${l}</button>`).join("")}</div>
@@ -396,6 +419,94 @@ async function pfSave(){
   snapAt = 0; await savePf(); toast("저장했어요"); paintPf(); loadQuotes();
 }
 
+// ---------- 화면: 가격 알림 ----------
+function alertsHtml(){ return `${topHtml()}<div class="sec-h"><h2>가격 알림</h2><span class="note">조건에 닿으면 한 번 알리고 꺼져요</span></div><div id="al-body"></div>`; }
+function paintAlerts(){
+  const el = $("#al-body"); if (!el || S.view !== "alerts") return;
+  if (document.activeElement && document.activeElement.closest && document.activeElement.closest("#al-form")) return;
+  const perm = "Notification" in window ? Notification.permission : "unsupported";
+  const permRow = perm === "default" ? `<div class="glass al-perm"><span>🔔 맥·아이폰 알림으로도 받으려면 알림을 허용해 주세요.</span><button class="btn primary" data-al-perm>알림 허용</button></div>` : perm === "denied" ? `<div class="glass al-perm"><span class="note">브라우저 알림이 꺼져 있어서 앱 안에서만 알려 드려요. (시스템 설정 → 알림에서 켤 수 있어요)</span></div>` : "";
+  const form = S.alEdit ? `<section class="glass pf-form" id="al-form"><h3>새 가격 알림</h3>
+    <div class="pf-grid al-grid">
+      <label class="fld pf-symf"><span>종목</span><input id="al-sym" placeholder="삼성전자, NVDA, 코스피…" autocomplete="off" value="${esc(S.alSym ? nameOf(S.alSym, S.Q[S.alSym]) + " · " + S.alSym : "")}" data-sym="${esc(S.alSym)}"><div id="al-sug"></div></label>
+      <label class="fld"><span>조건</span><select id="al-op"><option value=">=">이상 (오르면)</option><option value="<=">이하 (내리면)</option></select></label>
+      <label class="fld"><span>가격 <small id="al-cur"></small></span><input id="al-price" inputmode="decimal" placeholder="예: 200000"></label>
+      <label class="fld"><span>메모 (선택)</span><input id="al-note" placeholder="예: 목표가" maxlength="30"></label>
+    </div>
+    <p class="note" id="al-hint" style="margin:8px 0 0"></p>
+    <div class="pf-actions"><span></span><span><button class="btn" data-al-cancel>취소</button> <button class="btn primary" data-al-save>알림 만들기</button></span></div></section>` : "";
+  const rows = [...S.alerts].sort((a, b) => (b.on - a.on) || String(b.hitAt || b.at).localeCompare(String(a.hitAt || a.at)));
+  el.innerHTML = `${permRow}${form}
+    ${!S.alEdit ? `<button class="btn primary" data-al-new style="margin-bottom:12px">＋ 새 알림</button>` : ""}
+    ${rows.length ? `<section class="glass pf-list">${rows.map(a => { const q = S.Q[a.sym], K = q ? decK(q, a.sym) : 2, dist = q && q.price ? (a.price - q.price) / q.price : null;
+      return `<div class="pf-row al-row${a.on ? "" : " off"}">
+        <span class="pf-n"><b>${esc(nameOf(a.sym, q))}</b><small class="num">${esc(a.sym)}${a.note ? " · " + esc(a.note) : ""}</small></span>
+        <span class="num">${a.op === ">=" ? "▲ 이상" : "▼ 이하"}<small>${fmtN(a.price, K)}</small></span>
+        <span class="num">${q ? curSym(q) + fmtP(q, a.sym) : "—"}<small>${dist != null && a.on ? `${dist >= 0 ? "+" : ""}${(dist * 100).toFixed(2)}% 남음` : ""}</small></span>
+        <span>${a.on ? `<span class="al-st on">대기 중</span>` : `<span class="al-st">도달 ${a.hitAt ? new Date(a.hitAt).toLocaleString("ko-KR", { month: "numeric", day: "numeric", hour: "2-digit", minute: "2-digit" }) : ""}</span>`}</span>
+        <span class="al-act">${a.on ? "" : `<button class="btn sm" data-al-re="${esc(a.id)}">다시 켜기</button>`}<button class="btn sm danger" data-al-del="${esc(a.id)}">삭제</button></span>
+      </div>`; }).join("")}</section>` : !S.alEdit ? `<div class="glass empty"><p>"삼성전자가 20만원을 넘으면", "환율이 1,300원 아래로 내려가면"처럼 조건을 걸어 두면 알려 드려요.<br>Pulse나 Life Hub가 열려 있을 때(아이맥처럼 켜 둔 기기 포함) 1분마다 확인해요.</p></div>` : ""}`;
+}
+function alSuggest(v){
+  const el = $("#al-sug"); if (!el) return;
+  const L = v.trim() ? localSearch(v) : [];
+  el.className = L.length ? "glass sres" : "";
+  el.innerHTML = L.map(r => `<button type="button" data-al-pick="${esc(r.sym)}"><span><b>${esc(r.name)}</b> <small class="num">${esc(r.sym)}</small></span><small>${esc(r.ex)}</small></button>`).join("");
+}
+async function alPick(sym){
+  const i = $("#al-sym"); if (i) { i.value = nameOf(sym) + " · " + sym; i.dataset.sym = sym; }
+  alSuggest("");
+  if (!S.Q[sym]) { try { const j = await api({ symbols: [sym] }); (j.quotes || []).forEach(q => { S.Q[keyOf(q)] = q; if (q.sym) S.Q[q.sym] = q; }); } catch (e) {} }
+  const q = S.Q[sym], h = $("#al-hint"), c = $("#al-cur"), p = $("#al-price");
+  if (q && !q.error) { if (c) c.textContent = `(${q.cur})`; if (h) h.textContent = `지금 ${curSym(q)}${fmtP(q, sym)} · 오늘 ${pct(q.chg)}`; if (p && !p.value) p.placeholder = String(q.price); }
+  else if (h) h.textContent = "코드를 찾지 못했어요";
+}
+async function alSave(){
+  const i = $("#al-sym"); let sym = i.dataset.sym || i.value.trim().toUpperCase();
+  if (!i.dataset.sym && sym && !/^[\^A-Z0-9.=-]{1,20}$/.test(sym)) { const hit = localSearch(i.value)[0]; sym = hit ? hit.sym : ""; }
+  const price = parseFloat(String($("#al-price").value).replace(/,/g, ""));
+  if (!sym) { toast("종목을 골라 주세요"); return; }
+  if (!(price > 0)) { toast("가격을 적어 주세요"); return; }
+  S.alerts.push({ id: Math.random().toString(36).slice(2, 10), sym, op: $("#al-op").value, price, note: $("#al-note").value.trim(), on: true, at: new Date().toISOString() });
+  S.alEdit = false; S.alSym = ""; document.activeElement && document.activeElement.blur();
+  await saveAlerts(); toast("알림을 만들었어요"); render(); loadQuotes();
+}
+
+// ---------- AI 시장 브리핑 ----------
+function briefCache(){ try { return JSON.parse(localStorage.getItem("mkt:brief") || "null"); } catch (e) { return null; } }
+function paintBrief(){
+  const el = $("#brief"); if (!el) return;
+  if (document.activeElement && document.activeElement.id === "brief-q") return; // 입력 중엔 그대로
+  const b = S.brief || briefCache(), r = b && b.result;
+  const t = b ? new Date(b.at) : null;
+  const ask = `<form class="brief-ask" onsubmit="return false"><input id="brief-q" placeholder="궁금한 걸 물어보세요: 오늘 나스닥 왜 올랐어? 반도체 흐름은?" maxlength="200" autocomplete="off"><button class="btn primary" data-brief ${S.briefBusy ? "disabled" : ""}>${S.briefBusy ? "만드는 중…" : r ? "✦ 새로 받기" : "✦ 브리핑 받기"}</button></form>`;
+  if (!r) { el.innerHTML = `<div class="brief-h"><span class="hud">AI MARKET BRIEF</span><b>오늘 시장을 한 번에 정리해 드려요</b><span class="note">지수·환율·내 종목의 움직임과 최근 헤드라인을 근거로 설명해요.</span></div>${ask}`; return; }
+  const mood = { up: ["▲", "up"], down: ["▼", "dn"], mixed: ["◆", "flat"] }[r.mood] || ["◆", "flat"];
+  el.innerHTML = `<div class="brief-h"><span class="hud">AI MARKET BRIEF · ${t ? `${t.getMonth() + 1}/${t.getDate()} ${pad(t.getHours())}:${pad(t.getMinutes())}` : ""}</span><b><span class="${mood[1]}">${mood[0]}</span> ${esc(r.headline)}</b></div>
+    ${r.answer ? `<div class="brief-ans"><span class="note">💬 ${esc(b.q || "질문")}</span><p>${esc(r.answer)}</p></div>` : ""}
+    <div class="brief-grid">${(r.sections || []).map(x => `<div class="brief-sec"><b>${esc(x.title)}</b><p>${esc(x.body)}</p></div>`).join("")}</div>
+    ${(r.mine || []).length ? `<div class="brief-sec brief-mine"><b>⭐ 내 종목</b>${r.mine.map(m => `<p><b>${esc(m.name)}</b> · ${esc(m.note)}</p>`).join("")}</div>` : ""}
+    ${(r.headlines || []).length ? `<details class="brief-news"><summary>참고한 헤드라인 ${r.headlines.length}개</summary>${r.headlines.map(h => `<p>· ${esc(h.ko)} <span class="note">${esc(h.src || "")}</span></p>`).join("")}</details>` : ""}
+    ${ask}
+    <p class="note" style="margin:8px 0 0;font-size:11.5px">AI가 지연 시세와 헤드라인만 보고 쓴 설명이에요. 틀릴 수 있고, 매수·매도 추천이 아니에요.</p>`;
+}
+async function getBrief(){
+  if (S.briefBusy) return;
+  const q = (($("#brief-q") || {}).value || "").trim();
+  if (document.activeElement) document.activeElement.blur();
+  S.briefBusy = true; paintBrief();
+  try {
+    const syms = [...new Set([...S.watch, ...S.pf.map(h => h.sym)])].slice(0, 15);
+    const names = {}; syms.forEach(s => names[s] = nameOf(s, S.Q[s]));
+    const go = t => fetch(CFG.supabaseUrl + "/functions/v1/ai", { method: "POST", headers: { "Content-Type": "application/json", Authorization: "Bearer " + t, apikey: CFG.supabaseAnonKey }, body: JSON.stringify({ mode: "market_brief", symbols: syms, names, q }) });
+    let r = await go(await token()); if (r.status === 401) { const t = await token(true).catch(() => null); if (t) r = await go(t); }
+    const j = await r.json(); if (!r.ok) throw new Error(j.error || "브리핑을 만들지 못했어요");
+    S.brief = { result: j.result, at: j.at || new Date().toISOString(), q };
+    localStorage.setItem("mkt:brief", JSON.stringify(S.brief));
+  } catch (e) { toast(e.message); }
+  S.briefBusy = false; paintBrief();
+}
+
 // ---------- 검색 ----------
 let sT = 0;
 function localSearch(q){
@@ -436,6 +547,7 @@ function route(){
   const m = location.hash.match(/^#\/s\/(.+)$/);
   const p = location.hash.match(/^#\/pf(?:\?add=(.+))?$/);
   if (m) { S.view = "detail"; const s = decodeURIComponent(m[1]); if (S.sym !== s) { S.sym = s; } }
+  else if (location.hash.startsWith("#/alerts")) { S.view = "alerts"; const am = location.hash.match(/\?add=(.+)$/); if (am) { S.alEdit = true; S.alSym = decodeURIComponent(am[1]); history.replaceState(null, "", "#/alerts"); } }
   else if (p) { S.view = "pf"; if (p[1]) { S.pfEdit = "new"; S.pfSym = decodeURIComponent(p[1]); history.replaceState(null, "", "#/pf"); } }
   else S.view = "home";
 }
@@ -444,11 +556,13 @@ function render(){
   if (!sb) { app.innerHTML = `<div class="wrap"><p class="note">설정(config.js)이 없어요.</p></div>`; return; }
   if (!S.user) { app.innerHTML = `<div class="wrap">${authHtml()}</div>`; return; }
   route();
-  app.innerHTML = `<div class="wrap">${S.view === "detail" ? detailHtml() : S.view === "pf" ? pfHtml() : homeHtml()}</div>`;
+  app.innerHTML = `<div class="wrap">${S.view === "detail" ? detailHtml() : S.view === "pf" ? pfHtml() : S.view === "alerts" ? alertsHtml() : homeHtml()}</div>`;
   if (S.view === "pf") paintPf();
+  if (S.view === "alerts") { paintAlerts(); if (S.alSym) alPick(S.alSym); }
+  if (S.view === "home") paintBrief();
   paintSearch();
   if (S.view === "detail") paintDetail();
-  document.title = S.view === "detail" ? `${nameOf(S.sym, S.Q[S.sym])} · Pulse` : S.view === "pf" ? "포트폴리오 · Pulse" : "Pulse";
+  document.title = S.view === "detail" ? `${nameOf(S.sym, S.Q[S.sym])} · Pulse` : S.view === "pf" ? "포트폴리오 · Pulse" : S.view === "alerts" ? "가격 알림 · Pulse" : "Pulse";
 }
 function go(sym){ S.search = ""; S.sres = []; location.hash = sym ? "#/s/" + encodeURIComponent(sym) : "#/"; window.scrollTo(0, 0); }
 
@@ -460,6 +574,14 @@ document.addEventListener("click", async e => {
   const st = t.closest("[data-star]"); if (st) { toggleWatch(st.dataset.star); const on = S.watch.includes(st.dataset.star); st.classList.toggle("on", on); st.textContent = on ? "★ 관심 종목" : "☆ 관심 종목 담기"; return; }
   const r = t.closest("[data-range]"); if (r) { S.range = r.dataset.range; document.querySelectorAll("[data-range]").forEach(b => b.setAttribute("aria-pressed", b === r)); $("#chart").innerHTML = `<div class="loading">차트를 불러오는 중…</div>`; paintDetail(); return; }
   const ty = t.closest("[data-type]"); if (ty) { S.type = ty.dataset.type; localStorage.setItem("mkt:type", S.type); document.querySelectorAll("[data-type]").forEach(b => b.setAttribute("aria-pressed", b === ty)); const d = S.D[S.sym + "|" + S.range]; if (d) drawChart(d.q); return; }
+  if (t.closest("[data-brief]")) { getBrief(); return; }
+  if (t.closest("[data-al-new]")) { S.alEdit = true; S.alSym = ""; paintAlerts(); setTimeout(() => $("#al-sym")?.focus(), 30); return; }
+  if (t.closest("[data-al-cancel]")) { S.alEdit = false; S.alSym = ""; document.activeElement && document.activeElement.blur(); paintAlerts(); return; }
+  if (t.closest("[data-al-save]")) { alSave(); return; }
+  const ap = t.closest("[data-al-pick]"); if (ap) { alPick(ap.dataset.alPick); return; }
+  const ad = t.closest("[data-al-del]"); if (ad) { S.alerts = S.alerts.filter(a => a.id !== ad.dataset.alDel); await saveAlerts(); render(); return; }
+  const ar = t.closest("[data-al-re]"); if (ar) { const a = S.alerts.find(x => x.id === ar.dataset.alRe); if (a) { a.on = true; a.hitAt = null; await saveAlerts(); render(); loadQuotes(); } return; }
+  if (t.closest("[data-al-perm]")) { try { await Notification.requestPermission(); } catch (e) {} paintAlerts(); return; }
   if (t.closest("[data-pf-new]")) { S.pfEdit = "new"; S.pfSym = ""; paintPf(); setTimeout(() => { $("#pf-form")?.scrollIntoView({ behavior: "smooth", block: "center" }); $("#pf-sym")?.focus(); }, 30); return; }
   const pe = t.closest("[data-pf-edit]"); if (pe) { S.pfEdit = pe.dataset.pfEdit; paintPf(); setTimeout(() => $("#pf-form")?.scrollIntoView({ behavior: "smooth", block: "center" }), 30); return; }
   const pk = t.closest("[data-pf-pick]"); if (pk) { pfPick(pk.dataset.pfPick); return; }
@@ -469,11 +591,11 @@ document.addEventListener("click", async e => {
   if (t.closest("[data-login]")) {
     const { data, error } = await sb.auth.signInWithPassword({ email: $("#em").value.trim(), password: $("#pw").value });
     if (error) { S.authErr = "이메일이나 비밀번호를 확인해 주세요"; render(); return; }
-    S.user = data.user; S.authErr = ""; S.watch = readWatch(); S.pf = readPf(); render(); loadQuotes(); return;
+    S.user = data.user; S.authErr = ""; S.watch = readWatch(); S.pf = readPf(); S.alerts = readAlerts(); render(); loadQuotes(); return;
   }
   if (!t.closest(".search")) { if (S.search) { S.search = ""; S.sres = []; const q = $("#q"); if (q) q.value = ""; paintSearch(); } }
 });
-document.addEventListener("input", e => { if (e.target.id === "q") onSearch(e.target.value); if (e.target.id === "pf-sym") { e.target.dataset.sym = ""; pfSuggest(e.target.value); } });
+document.addEventListener("input", e => { if (e.target.id === "q") onSearch(e.target.value); if (e.target.id === "pf-sym") { e.target.dataset.sym = ""; pfSuggest(e.target.value); } if (e.target.id === "al-sym") { e.target.dataset.sym = ""; alSuggest(e.target.value); } });
 document.addEventListener("keydown", e => {
   if (e.target.id === "q") {
     if (e.key === "ArrowDown" || e.key === "ArrowUp") { e.preventDefault(); S.sel = Math.max(0, Math.min(S.sres.length - 1, S.sel + (e.key === "ArrowDown" ? 1 : -1))); paintSearch(); }
@@ -481,6 +603,7 @@ document.addEventListener("keydown", e => {
     else if (e.key === "Escape") { S.search = ""; e.target.value = ""; paintSearch(); }
     return;
   }
+  if (e.target.id === "brief-q" && e.key === "Enter") { e.preventDefault(); getBrief(); return; }
   if (e.key === "/" && !/^(INPUT|TEXTAREA)$/.test(document.activeElement.tagName)) { e.preventDefault(); $("#q")?.focus(); }
 });
 window.addEventListener("hashchange", () => { render(); if (S.view === "pf" && S.pfSym) pfPick(S.pfSym); });
@@ -521,7 +644,7 @@ async function boot(){
   if (!sb) return render();
   const { data } = await sb.auth.getSession();
   S.user = data.session ? data.session.user : null;
-  S.watch = readWatch(); S.pf = readPf();
+  S.watch = readWatch(); S.pf = readPf(); S.alerts = readAlerts();
   render();
   if (S.user) loadQuotes();
   setInterval(() => { if (document.visibilityState === "visible" && S.user) { loadQuotes(); const s = $("#sess"); if (s) s.innerHTML = sessions(); if (S.view === "detail" && S.range === "1d") { delete S.D[S.sym + "|1d"]; paintDetail(); } } }, 60e3);

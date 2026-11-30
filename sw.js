@@ -1,5 +1,5 @@
 // 앱 파일만 캐시해요(시세는 항상 새로). 파일을 바꿔 배포할 때 VERSION을 올리세요.
-const VERSION = "mkt-v5";
+const VERSION = "mkt-v6";
 const ASSETS = ["./","./index.html","./style.css","./app.js","./config.js","./vendor/supabase.js","./manifest.json","./icons/icon-180.png","./icons/icon-192.png","./icons/favicon-32.png"];
 self.addEventListener("install", e => { e.waitUntil(caches.open(VERSION).then(c => c.addAll(ASSETS)).then(() => self.skipWaiting())); });
 self.addEventListener("activate", e => { e.waitUntil(caches.keys().then(ks => Promise.all(ks.filter(k => k !== VERSION).map(k => caches.delete(k)))).then(() => self.clients.claim())); });
