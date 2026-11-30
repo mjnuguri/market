@@ -23,7 +23,7 @@ function nameOf(sym, q){ return NAMES[sym] || krName(sym) || US[sym] || (q && (q
 const SUGGEST = ["005930", "000660", "NVDA", "AAPL", "TSLA", "QQQ", "035420", "MSFT"];
 
 // ---------- 상태 ----------
-const S = { user: null, Q: {}, at: 0, watch: [], view: "home", sym: null, range: "1d", type: "line", D: {}, search: "", sres: [], sel: 0, busy: false, authErr: "" };
+const S = { user: null, Q: {}, at: 0, watch: [], pf: [], pfEdit: null, pfSym: "", pfSug: [], view: "home", sym: null, range: "1d", type: "line", D: {}, search: "", sres: [], sel: 0, busy: false, authErr: "" };
 
 // ---------- 서버 ----------
 async function token(force){
@@ -41,12 +41,13 @@ const keyOf = (q) => q.req || q.sym;
 async function loadQuotes(){
   if (!S.user || S.busy) return; S.busy = true;
   try {
-    const j = await api({ symbols: [...INDICES.map(x => x[0]), ...S.watch] });
+    const j = await api({ symbols: [...new Set([...INDICES.map(x => x[0]), ...S.watch, ...S.pf.map(h => h.sym)])] });
     (j.quotes || []).forEach(q => { S.Q[keyOf(q)] = q; if (q.sym) S.Q[q.sym] = q; });
     S.at = Date.now();
   } catch (e) { toast(e.message); }
   S.busy = false;
   if (S.view === "home") paintHome();
+  if (S.view === "pf") { paintPf(); pfSnapshot(); }
 }
 async function loadDetail(sym, range){
   const k = sym + "|" + range;
@@ -60,6 +61,29 @@ async function loadDetail(sym, range){
 }
 
 // ---------- 관심 종목 (계정에 저장) ----------
+// ---------- 포트폴리오 (계정 user_metadata.market_pf에 저장 · Money '내 자산'에 평가금액이 자동으로 보여요) ----------
+function readPf(){ const m = S.user && S.user.user_metadata && S.user.user_metadata.market_pf; return Array.isArray(m) ? m : []; }
+async function savePf(extra = {}){
+  try { const { data } = await sb.auth.updateUser({ data: { market_pf: S.pf, ...extra } }); if (data && data.user) S.user = data.user; } catch (e) { toast("저장하지 못했어요. 다시 시도해 주세요"); }
+}
+let snapAt = 0;
+function pfSnapshot(){ // Money가 읽어 가는 평가금액 요약 (10분에 한 번만)
+  const c = pfCalc(); if (!c.ready || Date.now() - snapAt < 10 * 60e3) return; snapAt = Date.now();
+  sb.auth.updateUser({ data: { market_pf_value: { krw: Math.round(c.value), cost: Math.round(c.cost), n: S.pf.length, at: new Date().toISOString() } } }).then(({ data }) => { if (data && data.user) S.user = data.user; }).catch(() => {});
+}
+function fxOf(cur){ if (cur === "KRW") return 1; if (cur === "USD") { const u = S.Q["KRW=X"]; return u && u.price ? u.price : null; } if (cur === "JPY") { const j = S.Q["JPYKRW=X"]; return j && j.price ? j.price / 100 : null; } return null; }
+function pfCalc(){
+  let value = 0, cost = 0, today = 0, ready = S.pf.length > 0;
+  const rows = S.pf.map(h => {
+    const q = S.Q[h.sym]; if (!q || q.error || q.price == null) { ready = false; return { h, q: null }; }
+    const fx = fxOf(q.cur); if (fx == null) { ready = false; return { h, q }; }
+    const v = h.qty * q.price * fx, c = h.qty * h.avg * fx, td = h.qty * (q.price - q.prev) * fx;
+    value += v; cost += c; today += td;
+    return { h, q, fx, v, c, pl: v - c, r: c ? (v - c) / c : 0, td };
+  });
+  rows.forEach(x => x.w = value && x.v ? x.v / value : 0);
+  return { rows, value, cost, pl: value - cost, r: cost ? (value - cost) / cost : 0, today, todayR: value - today ? today / (value - today) : 0, ready };
+}
 function readWatch(){
   const m = S.user && S.user.user_metadata && S.user.user_metadata.market_watch;
   if (Array.isArray(m)) return m;
@@ -118,7 +142,7 @@ function spark(a, c, h = 54){
 function topHtml(){
   return `<header class="glass top">
     <a class="brand" href="#/" aria-label="Pulse 홈"><img src="icons/icon-192.png" alt=""><span><b class="word">Pulse<i aria-hidden="true"></i></b><span class="hud">KR · US MARKETS</span></span></a>
-    <div class="sess" id="sess">${sessions()}</div>
+    <div class="mid"><nav class="tabs" aria-label="메뉴"><a href="#/" aria-current="${S.view !== "pf"}">마켓</a><a href="#/pf" aria-current="${S.view === "pf"}">포트폴리오</a></nav><div class="sess" id="sess">${sessions()}</div></div>
     <div class="search"><span aria-hidden="true">⌕</span><input id="q" placeholder="종목 검색: 삼성전자, NVDA, 005930…" autocomplete="off" value="${esc(S.search)}"><div id="sres"></div></div>
   </header>`;
 }
@@ -175,7 +199,7 @@ function detailHtml(){
   return `${topHtml()}
   <button class="back" data-go="">‹ 홈</button>
   <div class="d-head"><div><h1 class="d-name">${esc(nameOf(sym, q))}</h1><div class="d-sub">${esc(sym)}${q && q.name && nameOf(sym, q) !== q.name ? " · " + esc(q.name) : ""}</div></div>
-    <button class="star${on ? " on" : ""}" data-star="${esc(sym)}">${on ? "★ 관심 종목" : "☆ 관심 종목 담기"}</button></div>
+    <div class="row-btns"><a class="star" href="#/pf?add=${encodeURIComponent(sym)}">＋ 보유 종목에 추가</a><button class="star${on ? " on" : ""}" data-star="${esc(sym)}">${on ? "★ 관심 종목" : "☆ 관심 종목 담기"}</button></div></div>
   <div id="dhead">${headHtml()}</div>
   <section class="glass chart-box">
     <div class="ctrl"><div class="seg" role="group" aria-label="기간">${RANGES.map(([k, l]) => `<button data-range="${k}" aria-pressed="${S.range === k}">${l}</button>`).join("")}</div>
@@ -276,6 +300,102 @@ function drawChart(q){
   box.onmousemove = move; box.onmouseleave = leave; box.ontouchstart = move; box.ontouchmove = move; box.ontouchend = leave;
 }
 
+// ---------- 화면: 포트폴리오 ----------
+const PF_COL = ["#00F0FF", "#FF5C7A", "#A26BFF", "#4D9BFF", "#FFC24D", "#B6FF5C", "#FF8FD0", "#5EEAD4", "#F97316", "#94A3B8"];
+const won = v => v == null || isNaN(v) ? "—" : Math.round(v).toLocaleString("ko-KR") + "원";
+const sgn = v => v > 0 ? "+" : v < 0 ? "−" : "";
+function donut(rows){
+  const R = 70, C = 2 * Math.PI * R; let acc = 0;
+  const top = rows.filter(x => x.v).sort((a, b) => b.v - a.v);
+  const segs = top.slice(0, 9).concat(top.length > 9 ? [{ h: { sym: "기타" }, w: top.slice(9).reduce((a, x) => a + x.w, 0) }] : []);
+  return `<svg viewBox="0 0 180 180" class="donut" aria-hidden="true"><circle cx="90" cy="90" r="${R}" fill="none" stroke="rgba(255,255,255,.06)" stroke-width="22"/>${segs.map((x, i) => { const len = x.w * C; const el = `<circle cx="90" cy="90" r="${R}" fill="none" stroke="${PF_COL[i % 10]}" stroke-width="22" stroke-dasharray="${Math.max(0, len - 1.5)} ${C}" stroke-dashoffset="${-acc}" transform="rotate(-90 90 90)" style="filter:drop-shadow(0 0 6px ${PF_COL[i % 10]}55)"/>`; acc += len; return el; }).join("")}</svg>
+    <div class="legend">${segs.map((x, i) => `<span><i style="background:${PF_COL[i % 10]}"></i>${esc(x.h.sym === "기타" ? "기타" : nameOf(x.h.sym, x.q))}<b class="num">${(x.w * 100).toFixed(1)}%</b></span>`).join("")}</div>`;
+}
+function pfFormHtml(){
+  const h = S.pfEdit && S.pfEdit !== "new" ? S.pf.find(x => x.id === S.pfEdit) : null;
+  const sym = h ? h.sym : S.pfSym, q = S.Q[sym];
+  return `<section class="glass pf-form" id="pf-form"><h3>${h ? "보유 종목 수정" : "보유 종목 추가"}</h3>
+    <div class="pf-grid">
+      <label class="fld pf-symf"><span>종목</span><input id="pf-sym" placeholder="삼성전자, 005930, AAPL…" value="${esc(sym ? nameOf(sym, q) + " · " + sym : "")}" data-sym="${esc(sym)}" autocomplete="off" ${h ? "disabled" : ""}><div id="pf-sug"></div></label>
+      <label class="fld"><span>수량 (주)</span><input id="pf-qty" inputmode="decimal" placeholder="10" value="${h ? h.qty : ""}"></label>
+      <label class="fld"><span>평균 매수가 <small id="pf-cur">${q && q.cur ? "(" + esc(q.cur) + ")" : ""}</small></span><input id="pf-avg" inputmode="decimal" placeholder="${q && q.price ? fmtP(q, sym).replace(/,/g, "") : "70000"}" value="${h ? h.avg : ""}"></label>
+      <label class="fld"><span>계좌 (선택)</span><input id="pf-acct" placeholder="예: 토스증권, ISA" value="${esc(h && h.acct || "")}"></label>
+    </div>
+    <p class="note" style="margin:8px 0 0">미국 주식은 달러 평균 단가를 적으면, 원/달러 환율로 원화 평가금액을 계산해요.</p>
+    <div class="pf-actions">${h ? `<button class="btn danger" data-pf-del="${esc(h.id)}">삭제</button>` : "<span></span>"}<span><button class="btn" data-pf-cancel>취소</button> <button class="btn primary" data-pf-save>저장</button></span></div>
+  </section>`;
+}
+function pfHtml(){
+  return `${topHtml()}
+  <div class="sec-h"><h2>내 포트폴리오</h2><span class="note">평가금액은 지연 시세 · 원화 환산 기준</span></div>
+  <div id="pf-body"></div>`;
+}
+function paintPf(){
+  const el = $("#pf-body"); if (!el || S.view !== "pf") return;
+  const keepFocus = document.activeElement && document.activeElement.closest && document.activeElement.closest("#pf-form");
+  if (keepFocus) return; // 입력 중에는 다시 그리지 않아요
+  const c = pfCalc();
+  const form = S.pfEdit ? pfFormHtml() : "";
+  if (!S.pf.length) { el.innerHTML = `${form}<div class="glass empty"><p>가지고 있는 주식을 적으면 평가금액·수익률·비중을 보여 줘요.<br>총 평가금액은 Money의 '내 자산'에도 자동으로 들어가요.</p><button class="btn primary" data-pf-new>＋ 보유 종목 추가</button></div>`; return; }
+  const cls2 = v => v > 0 ? "up" : v < 0 ? "dn" : "flat";
+  el.innerHTML = `
+  <div class="pf-top">
+    <section class="glass pf-sum">
+      <span class="note">총 평가금액</span>
+      <div class="pf-total num">${c.ready ? won(c.value) : `<span class="skel">000,000,000원</span>`}</div>
+      <div class="pf-line num ${cls2(c.pl)}">${c.ready ? `${sgn(c.pl)}${won(Math.abs(c.pl))} (${sgn(c.r)}${Math.abs(c.r * 100).toFixed(2)}%)` : ""}</div>
+      <div class="pf-kv">
+        <div><span>투자 원금</span><b class="num">${c.ready ? won(c.cost) : "—"}</b></div>
+        <div><span>오늘 손익</span><b class="num ${cls2(c.today)}">${c.ready ? `${sgn(c.today)}${won(Math.abs(c.today))}` : "—"}</b></div>
+        <div><span>오늘 등락</span><b class="num ${cls2(c.today)}">${c.ready ? `${sgn(c.todayR)}${Math.abs(c.todayR * 100).toFixed(2)}%` : "—"}</b></div>
+        <div><span>종목 수</span><b class="num">${S.pf.length}개</b></div>
+      </div>
+      <button class="btn primary" data-pf-new style="margin-top:14px">＋ 보유 종목 추가</button>
+    </section>
+    <section class="glass pf-mix"><span class="note">비중</span>${c.ready ? donut(c.rows) : `<div class="loading" style="position:static;padding:40px">시세를 불러오는 중…</div>`}</section>
+  </div>
+  ${form}
+  <section class="glass pf-list">
+    <div class="pf-row pf-head"><span>종목</span><span>수량 · 평균가</span><span>현재가</span><span>평가금액</span><span>손익</span><span>오늘</span></div>
+    ${c.rows.sort((a, b) => (b.v || 0) - (a.v || 0)).map(x => { const h = x.h, q = x.q;
+      return `<div class="pf-row" data-pf-edit="${esc(h.id)}" title="눌러서 수정">
+        <span class="pf-n"><b>${esc(nameOf(h.sym, q))}</b><small class="num">${esc(h.sym)}${h.acct ? " · " + esc(h.acct) : ""}</small></span>
+        <span class="num">${fmtN(h.qty, h.qty % 1 ? 4 : 0)}주<small>${q ? curSym(q) : ""}${fmtN(h.avg, q ? decK(q, h.sym) : 2)}</small></span>
+        <span class="num">${q ? curSym(q) + fmtP(q, h.sym) : "—"}</span>
+        <span class="num">${x.v != null ? won(x.v) : "—"}<small>${x.w ? (x.w * 100).toFixed(1) + "%" : ""}</small></span>
+        <span class="num ${cls2(x.pl)}">${x.pl != null ? `${sgn(x.pl)}${won(Math.abs(x.pl))}` : "—"}<small>${x.r != null ? `${sgn(x.r)}${Math.abs(x.r * 100).toFixed(2)}%` : ""}</small></span>
+        <span class="num ${q ? cls(q.chg) : ""}">${q ? pct(q.chg) : "—"}<small>${x.td != null ? `${sgn(x.td)}${won(Math.abs(x.td))}` : ""}</small></span>
+      </div>`; }).join("")}
+  </section>
+  <p class="foot">평가금액·수익률은 지연 시세로 계산한 참고값이에요. 수수료·세금은 빠져 있어요. 매수·매도 추천이 아니에요.</p>`;
+}
+function pfSuggest(v){
+  const el = $("#pf-sug"); if (!el) return;
+  S.pfSug = v.trim() ? localSearch(v) : [];
+  el.className = S.pfSug.length ? "glass sres" : "";
+  el.innerHTML = S.pfSug.map(r => `<button type="button" data-pf-pick="${esc(r.sym)}"><span><b>${esc(r.name)}</b> <small class="num">${esc(r.sym)}</small></span><small>${esc(r.ex)}</small></button>`).join("");
+}
+async function pfPick(sym){
+  const i = $("#pf-sym"); if (i) { i.value = nameOf(sym) + " · " + sym; i.dataset.sym = sym; }
+  pfSuggest("");
+  if (!S.Q[sym]) { try { const j = await api({ symbols: [sym] }); (j.quotes || []).forEach(q => { S.Q[keyOf(q)] = q; if (q.sym) S.Q[q.sym] = q; }); } catch (e) {} }
+  const q = S.Q[sym]; const c = $("#pf-cur"); if (c && q) c.textContent = q.error ? "(코드를 찾지 못했어요)" : `(${q.cur})`;
+  const a = $("#pf-avg"); if (a && q && q.price) a.placeholder = String(q.price);
+}
+async function pfSave(){
+  const editing = S.pfEdit && S.pfEdit !== "new" ? S.pf.find(x => x.id === S.pfEdit) : null;
+  const symIn = $("#pf-sym"); let sym = editing ? editing.sym : (symIn.dataset.sym || symIn.value.trim().toUpperCase());
+  if (!editing && !symIn.dataset.sym && sym && !/^[\^A-Z0-9.=-]{1,20}$/.test(sym)) { const hit = localSearch(symIn.value)[0]; sym = hit ? hit.sym : ""; } // 이름만 적고 고르지 않은 경우
+  const qty = parseFloat(String($("#pf-qty").value).replace(/,/g, "")), avg = parseFloat(String($("#pf-avg").value).replace(/,/g, ""));
+  if (!sym) { toast("종목을 골라 주세요"); return; }
+  if (!(qty > 0) || !(avg > 0)) { toast("수량과 평균 매수가를 적어 주세요"); return; }
+  const acct = $("#pf-acct").value.trim().slice(0, 20);
+  if (editing) Object.assign(editing, { qty, avg, acct });
+  else S.pf.push({ id: Math.random().toString(36).slice(2, 10), sym, qty, avg, acct });
+  S.pfEdit = null; S.pfSym = ""; document.activeElement && document.activeElement.blur();
+  snapAt = 0; await savePf(); toast("저장했어요"); paintPf(); loadQuotes();
+}
+
 // ---------- 검색 ----------
 let sT = 0;
 function localSearch(q){
@@ -314,7 +434,9 @@ function authHtml(){
 // ---------- 렌더 · 라우팅 ----------
 function route(){
   const m = location.hash.match(/^#\/s\/(.+)$/);
+  const p = location.hash.match(/^#\/pf(?:\?add=(.+))?$/);
   if (m) { S.view = "detail"; const s = decodeURIComponent(m[1]); if (S.sym !== s) { S.sym = s; } }
+  else if (p) { S.view = "pf"; if (p[1]) { S.pfEdit = "new"; S.pfSym = decodeURIComponent(p[1]); history.replaceState(null, "", "#/pf"); } }
   else S.view = "home";
 }
 function render(){
@@ -322,10 +444,11 @@ function render(){
   if (!sb) { app.innerHTML = `<div class="wrap"><p class="note">설정(config.js)이 없어요.</p></div>`; return; }
   if (!S.user) { app.innerHTML = `<div class="wrap">${authHtml()}</div>`; return; }
   route();
-  app.innerHTML = `<div class="wrap">${S.view === "detail" ? detailHtml() : homeHtml()}</div>`;
+  app.innerHTML = `<div class="wrap">${S.view === "detail" ? detailHtml() : S.view === "pf" ? pfHtml() : homeHtml()}</div>`;
+  if (S.view === "pf") paintPf();
   paintSearch();
   if (S.view === "detail") paintDetail();
-  document.title = S.view === "detail" ? `${nameOf(S.sym, S.Q[S.sym])} · Pulse` : "Pulse";
+  document.title = S.view === "detail" ? `${nameOf(S.sym, S.Q[S.sym])} · Pulse` : S.view === "pf" ? "포트폴리오 · Pulse" : "Pulse";
 }
 function go(sym){ S.search = ""; S.sres = []; location.hash = sym ? "#/s/" + encodeURIComponent(sym) : "#/"; window.scrollTo(0, 0); }
 
@@ -337,14 +460,20 @@ document.addEventListener("click", async e => {
   const st = t.closest("[data-star]"); if (st) { toggleWatch(st.dataset.star); const on = S.watch.includes(st.dataset.star); st.classList.toggle("on", on); st.textContent = on ? "★ 관심 종목" : "☆ 관심 종목 담기"; return; }
   const r = t.closest("[data-range]"); if (r) { S.range = r.dataset.range; document.querySelectorAll("[data-range]").forEach(b => b.setAttribute("aria-pressed", b === r)); $("#chart").innerHTML = `<div class="loading">차트를 불러오는 중…</div>`; paintDetail(); return; }
   const ty = t.closest("[data-type]"); if (ty) { S.type = ty.dataset.type; localStorage.setItem("mkt:type", S.type); document.querySelectorAll("[data-type]").forEach(b => b.setAttribute("aria-pressed", b === ty)); const d = S.D[S.sym + "|" + S.range]; if (d) drawChart(d.q); return; }
+  if (t.closest("[data-pf-new]")) { S.pfEdit = "new"; S.pfSym = ""; paintPf(); setTimeout(() => { $("#pf-form")?.scrollIntoView({ behavior: "smooth", block: "center" }); $("#pf-sym")?.focus(); }, 30); return; }
+  const pe = t.closest("[data-pf-edit]"); if (pe) { S.pfEdit = pe.dataset.pfEdit; paintPf(); setTimeout(() => $("#pf-form")?.scrollIntoView({ behavior: "smooth", block: "center" }), 30); return; }
+  const pk = t.closest("[data-pf-pick]"); if (pk) { pfPick(pk.dataset.pfPick); return; }
+  if (t.closest("[data-pf-cancel]")) { S.pfEdit = null; S.pfSym = ""; document.activeElement && document.activeElement.blur(); paintPf(); return; }
+  if (t.closest("[data-pf-save]")) { pfSave(); return; }
+  const pd = t.closest("[data-pf-del]"); if (pd) { const h = S.pf.find(x => x.id === pd.dataset.pfDel); if (h && confirm(`${nameOf(h.sym, S.Q[h.sym])}을(를) 포트폴리오에서 지울까요?`)) { S.pf = S.pf.filter(x => x !== h); S.pfEdit = null; document.activeElement && document.activeElement.blur(); snapAt = 0; await savePf(); pfSnapshot(); paintPf(); } return; }
   if (t.closest("[data-login]")) {
     const { data, error } = await sb.auth.signInWithPassword({ email: $("#em").value.trim(), password: $("#pw").value });
     if (error) { S.authErr = "이메일이나 비밀번호를 확인해 주세요"; render(); return; }
-    S.user = data.user; S.authErr = ""; S.watch = readWatch(); render(); loadQuotes(); return;
+    S.user = data.user; S.authErr = ""; S.watch = readWatch(); S.pf = readPf(); render(); loadQuotes(); return;
   }
   if (!t.closest(".search")) { if (S.search) { S.search = ""; S.sres = []; const q = $("#q"); if (q) q.value = ""; paintSearch(); } }
 });
-document.addEventListener("input", e => { if (e.target.id === "q") onSearch(e.target.value); });
+document.addEventListener("input", e => { if (e.target.id === "q") onSearch(e.target.value); if (e.target.id === "pf-sym") { e.target.dataset.sym = ""; pfSuggest(e.target.value); } });
 document.addEventListener("keydown", e => {
   if (e.target.id === "q") {
     if (e.key === "ArrowDown" || e.key === "ArrowUp") { e.preventDefault(); S.sel = Math.max(0, Math.min(S.sres.length - 1, S.sel + (e.key === "ArrowDown" ? 1 : -1))); paintSearch(); }
@@ -354,7 +483,7 @@ document.addEventListener("keydown", e => {
   }
   if (e.key === "/" && !/^(INPUT|TEXTAREA)$/.test(document.activeElement.tagName)) { e.preventDefault(); $("#q")?.focus(); }
 });
-window.addEventListener("hashchange", render);
+window.addEventListener("hashchange", () => { render(); if (S.view === "pf" && S.pfSym) pfPick(S.pfSym); });
 window.addEventListener("resize", () => { if (S.view === "detail") { const d = S.D[S.sym + "|" + S.range]; if (d) drawChart(d.q); } });
 
 // ---------- 홀로그램 배경: 흐릿한 시세 선 몇 개가 천천히 오른쪽에서 왼쪽으로 흘러가요 (초당 30번, 화면이 안 보이면 멈춤) ----------
@@ -392,7 +521,7 @@ async function boot(){
   if (!sb) return render();
   const { data } = await sb.auth.getSession();
   S.user = data.session ? data.session.user : null;
-  S.watch = readWatch();
+  S.watch = readWatch(); S.pf = readPf();
   render();
   if (S.user) loadQuotes();
   setInterval(() => { if (document.visibilityState === "visible" && S.user) { loadQuotes(); const s = $("#sess"); if (s) s.innerHTML = sessions(); if (S.view === "detail" && S.range === "1d") { delete S.D[S.sym + "|1d"]; paintDetail(); } } }, 60e3);
