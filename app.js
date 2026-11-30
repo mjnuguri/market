@@ -357,7 +357,37 @@ document.addEventListener("keydown", e => {
 window.addEventListener("hashchange", render);
 window.addEventListener("resize", () => { if (S.view === "detail") { const d = S.D[S.sym + "|" + S.range]; if (d) drawChart(d.q); } });
 
+// ---------- 홀로그램 배경: 흐릿한 시세 선 몇 개가 천천히 오른쪽에서 왼쪽으로 흘러가요 (초당 30번, 화면이 안 보이면 멈춤) ----------
+function holo(){
+  const cv = document.getElementById("holo"); if (!cv || matchMedia("(prefers-reduced-motion: reduce)").matches) return;
+  const ctx = cv.getContext("2d"), dpr = Math.min(1.5, devicePixelRatio || 1);
+  let W = 0, H = 0;
+  const size = () => { W = cv.clientWidth; H = cv.clientHeight; cv.width = W * dpr; cv.height = H * dpr; ctx.setTransform(dpr, 0, 0, dpr, 0, 0); };
+  size(); addEventListener("resize", size);
+  const mk = (y, col, amp, speed) => { const pts = []; let v = 0; for (let i = 0; i < 122; i++) { v += (Math.random() - .48) * amp; v *= .985; pts.push(v); } return { y, col, amp, speed, pts, off: 0 }; };
+  const L = [mk(.28, "0,240,255", 9, 18), mk(.52, "255,92,122", 7, 12), mk(.7, "162,107,255", 6, 8), mk(.4, "77,155,255", 5, 24)];
+  let last = performance.now(), acc = 0;
+  const frame = t => {
+    requestAnimationFrame(frame);
+    if (document.visibilityState !== "visible") { last = t; return; }
+    const dt = Math.min(.1, (t - last) / 1000); last = t; acc += dt; if (acc < 1 / 30) return; const step = acc; acc = 0;
+    ctx.clearRect(0, 0, W, H);
+    const gap = W / 120;
+    for (const l of L) {
+      l.off += l.speed * step;
+      while (l.off >= gap) { l.off -= gap; l.pts.shift(); const v = l.pts[l.pts.length - 1] + (Math.random() - .48) * l.amp; l.pts.push(v * .985); }
+      const base = l.y * H, pulse = .55 + .45 * Math.sin(t / 2400 + l.y * 9);
+      ctx.beginPath(); l.pts.forEach((v, i) => { const x = i * gap - l.off, y = base + v; i ? ctx.lineTo(x, y) : ctx.moveTo(x, y); });
+      ctx.strokeStyle = `rgba(${l.col},${.14 * pulse})`; ctx.lineWidth = 7; ctx.stroke();
+      ctx.strokeStyle = `rgba(${l.col},${.45 * pulse})`; ctx.lineWidth = 1.4; ctx.stroke();
+      const lx = (l.pts.length - 1) * gap - l.off, ly = base + l.pts[l.pts.length - 1];
+      ctx.fillStyle = `rgba(${l.col},${.55 * pulse})`; ctx.beginPath(); ctx.arc(lx, ly, 2.2, 0, 6.283); ctx.fill();
+    }
+  };
+  requestAnimationFrame(frame);
+}
 async function boot(){
+  holo();
   S.type = localStorage.getItem("mkt:type") || "line";
   if (!sb) return render();
   const { data } = await sb.auth.getSession();
