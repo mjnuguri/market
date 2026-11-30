@@ -218,7 +218,7 @@ const RANGES = [["1d", "1일"], ["5d", "1주"], ["1mo", "1개월"], ["6mo", "6�
 function headHtml(){
   const sym = S.sym, q = S.Q[sym];
   return q && !q.error ? `<div class="d-price"><span class="p num">${curSym(q)}${fmtP(q, sym)}</span><span class="c num ${cls(q.chg)}">${pct(q.chg)} (${q.price - q.prev >= 0 ? "+" : ""}${fmtN(q.price - q.prev, decK(q, sym))})</span></div>
-    <div class="note">${q.time ? new Date(q.time * 1000).toLocaleString("ko-KR", { month: "numeric", day: "numeric", hour: "2-digit", minute: "2-digit" }) + " 기준 · " : ""}${esc(q.ex || "")} · ${esc(q.cur || "")} · 지연 시세</div>` : `<div class="d-price"><span class="p num skel">000,000</span></div>`;
+    <div class="note">${q.time ? new Date(q.time * 1000).toLocaleString("ko-KR", { year: new Date(q.time * 1000).getFullYear() !== new Date().getFullYear() ? "numeric" : undefined, month: "numeric", day: "numeric", hour: "2-digit", minute: "2-digit" }) + " 기준 · " : ""}${esc(q.ex || "")} · ${esc(q.cur || "")} · 지연 시세</div>${q.time && Date.now() / 1000 - q.time > 10 * 86400 ? `<div class="stale">⚠ 마지막 거래 기록이 ${Math.floor((Date.now() / 1000 - q.time) / 86400)}일 전이에요. 거래가 멈췄거나 시세가 갱신되지 않는 종목일 수 있어요.</div>` : ""}` : `<div class="d-price"><span class="p num skel">000,000</span></div>`;
 }
 function detailHtml(){
   const sym = S.sym, q = S.Q[sym], on = S.watch.includes(sym);
