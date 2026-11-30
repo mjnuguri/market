@@ -158,16 +158,16 @@ button{cursor:pointer;background:none;border:0;padding:0}
 /* 큰 화면(아이맥 5K 전체 화면 등): 전체를 키워서 빈 공간 없이 채워요 */
 /* 큰 화면: 폭은 화면 가장자리 가까이까지, 타일 높이는 화면 높이에 맞춰 늘려서 아래 빈 공간이 없게 */
 @media (min-width:1800px){.wrap{max-width:1760px}}
-@media (min-width:2200px){.wrap{max-width:2060px;zoom:1.12}}
+@media (min-width:2200px){.wrap{max-width:2140px;zoom:1.06}}
 @media (min-width:1400px) and (min-height:860px){
-  .tile.big{min-height:clamp(178px,18vh,300px)}
-  .tile{min-height:clamp(150px,14vh,240px)}
-  .tile svg{height:clamp(54px,7vh,110px)}
+  .tile.big{min-height:clamp(170px,15vh,260px)}
+  .tile{min-height:clamp(140px,11.5vh,200px)}
+  .tile svg{height:clamp(50px,5.5vh,90px)}
   .tile.big .t-p{font-size:clamp(27px,2.4vh,38px)}
   .tile .t-p{font-size:clamp(22px,2vh,30px)}
-  .heat .cell{min-height:clamp(92px,13vh,200px)}
+  .heat .cell{min-height:clamp(92px,10vh,160px)}
   .heat .cell .c-pct{font-size:clamp(20px,2.2vh,30px)}
-  .empty{padding:clamp(26px,5vh,70px)}
+  .empty{padding:clamp(22px,3vh,44px)}
 }
 
 /* 홀로그램 배경: 천천히 도는 무지갯빛 광택 · 움직이는 바닥 격자 · 흘러가는 시세 선 · 스캔라인 */
