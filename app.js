@@ -1,4 +1,4 @@
-// Market Terminal — 지수·환율·관심 종목 (지연 시세 · 정보용, 매수·매도 추천 없음)
+// Pulse (Market) — 지수·환율·관심 종목 (지연 시세 · 정보용, 매수·매도 추천 없음)
 // 시세는 Supabase 함수 ai(mode: "market")가 Yahoo Finance 차트에서 가져와요. 관심 종목은 계정(user_metadata)에 저장돼 모든 기기에서 같아요.
 (() => {
 "use strict";
@@ -116,7 +116,7 @@ function spark(a, c, h = 54){
 // ---------- 화면: 홈 ----------
 function topHtml(){
   return `<header class="glass top">
-    <a class="brand" href="#/" aria-label="마켓 홈"><img src="icons/icon-192.png" alt=""><span><span class="hud">MARKET // TERMINAL</span><b>마켓 터미널</b></span></a>
+    <a class="brand" href="#/" aria-label="Pulse 홈"><img src="icons/icon-192.png" alt=""><span><b class="word">Pulse<i aria-hidden="true"></i></b><span class="hud">KR · US MARKETS</span></span></a>
     <div class="sess" id="sess">${sessions()}</div>
     <div class="search"><span aria-hidden="true">⌕</span><input id="q" placeholder="종목 검색: 삼성전자, NVDA, 005930…" autocomplete="off" value="${esc(S.search)}"><div id="sres"></div></div>
   </header>`;
@@ -172,7 +172,7 @@ function headHtml(){
 function detailHtml(){
   const sym = S.sym, q = S.Q[sym], on = S.watch.includes(sym);
   return `${topHtml()}
-  <button class="back" data-go="">‹ 마켓 홈</button>
+  <button class="back" data-go="">‹ 홈</button>
   <div class="d-head"><div><h1 class="d-name">${esc(nameOf(sym, q))}</h1><div class="d-sub">${esc(sym)}${q && q.name && nameOf(sym, q) !== q.name ? " · " + esc(q.name) : ""}</div></div>
     <button class="star${on ? " on" : ""}" data-star="${esc(sym)}">${on ? "★ 관심 종목" : "☆ 관심 종목 담기"}</button></div>
   <div id="dhead">${headHtml()}</div>
@@ -194,7 +194,7 @@ async function paintDetail(){
   // 헤더 가격도 최신으로
   const dh = $("#dhead"); if (dh) dh.innerHTML = headHtml();
   const dn = document.querySelector(".d-name"); if (dn) dn.textContent = nameOf(sym, q);
-  document.title = `${nameOf(sym, q)} · Market`;
+  document.title = `${nameOf(sym, q)} · Pulse`;
   drawChart(q);
   // 오늘 통계(전일 종가·고가·저가·거래량)는 항상 1일 데이터로
   const T = range === "1d" ? q : ((S.D[sym + "|1d"] || {}).q || S.Q[sym] || q);
@@ -260,15 +260,16 @@ function drawChart(q){
   // 십자선
   const xh = box.querySelector(".xh"), dot = box.querySelector(".xdot"), tip = box.querySelector(".tip");
   const move = ev => {
-    const r = box.getBoundingClientRect(), cx = (ev.touches ? ev.touches[0].clientX : ev.clientX) - r.left;
-    const fx = Math.max(0, Math.min(1, cx / (r.width * pw / W))), i = Math.round(fx * (n - 1)), c = C[i];
-    const px = x(i) / W * r.width, py = y(c[4]) / H * r.height;
+    // 비율로 계산해서 큰 화면 확대(zoom)에도 십자선 위치가 맞아요
+    const r = box.getBoundingClientRect(), f = ((ev.touches ? ev.touches[0].clientX : ev.clientX) - r.left) / r.width, bw = box.clientWidth, bh = box.clientHeight;
+    const fx = Math.max(0, Math.min(1, f / (pw / W))), i = Math.round(fx * (n - 1)), c = C[i];
+    const px = x(i) / W * bw, py = y(c[4]) / H * bh;
     xh.hidden = dot.hidden = tip.hidden = false;
     xh.style.left = px + "px"; dot.style.left = px + "px"; dot.style.top = py + "px";
     const ch = base ? (c[4] - base) / base : 0; dot.style.background = ch >= 0 ? "var(--up)" : "var(--dn)";
     const d = new Date(c[0] * 1000);
     tip.innerHTML = `${fmtN(c[4], K)} <span class="${cls(ch)}">${pct(ch)}</span>${S.type === "candle" ? `<small>시 ${fmtN(c[1], K)} · 고 ${fmtN(c[2], K)} · 저 ${fmtN(c[3], K)}</small>` : ""}<small>${d.toLocaleString("ko-KR", { year: S.range === "5y" ? "numeric" : undefined, month: "numeric", day: "numeric", hour: ["1d", "5d"].includes(S.range) ? "2-digit" : undefined, minute: ["1d", "5d"].includes(S.range) ? "2-digit" : undefined })}${c[5] ? ` · 거래량 ${bigNum(c[5])}` : ""}</small>`;
-    tip.style.left = Math.max(70, Math.min(r.width - 90, px)) + "px";
+    tip.style.left = Math.max(70, Math.min(bw - 90, px)) + "px";
   };
   const leave = () => { xh.hidden = dot.hidden = tip.hidden = true; };
   box.onmousemove = move; box.onmouseleave = leave; box.ontouchstart = move; box.ontouchmove = move; box.ontouchend = leave;
@@ -303,7 +304,7 @@ function onSearch(v){
 
 // ---------- 로그인 ----------
 function authHtml(){
-  return `<form class="glass auth" id="auth" onsubmit="return false"><img src="icons/icon-192.png" alt="" width="56" height="56" style="border-radius:16px"><h1>마켓 터미널</h1>
+  return `<form class="glass auth" id="auth" onsubmit="return false"><img src="icons/icon-192.png" alt="" width="56" height="56" style="border-radius:16px"><h1>Pulse</h1>
     <p class="note" style="margin:0">Life Hub·Money와 같은 계정으로 로그인하세요.</p>
     <input id="em" type="email" placeholder="이메일" autocomplete="email" autocapitalize="off"><input id="pw" type="password" placeholder="비밀번호" autocomplete="current-password">
     ${S.authErr ? `<p class="err">${esc(S.authErr)}</p>` : ""}<button class="btn primary" data-login>로그인</button></form>`;
@@ -323,7 +324,7 @@ function render(){
   app.innerHTML = `<div class="wrap">${S.view === "detail" ? detailHtml() : homeHtml()}</div>`;
   paintSearch();
   if (S.view === "detail") paintDetail();
-  document.title = S.view === "detail" ? `${nameOf(S.sym, S.Q[S.sym])} · Market` : "Market Terminal";
+  document.title = S.view === "detail" ? `${nameOf(S.sym, S.Q[S.sym])} · Pulse` : "Pulse";
 }
 function go(sym){ S.search = ""; S.sres = []; location.hash = sym ? "#/s/" + encodeURIComponent(sym) : "#/"; window.scrollTo(0, 0); }
 

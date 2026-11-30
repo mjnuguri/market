@@ -1,7 +1,7 @@
 {
-  "name": "Market Terminal",
-  "short_name": "Market",
-  "description": "지수·환율·관심 종목을 한눈에 보는 개인 마켓 터미널",
+  "name": "Pulse",
+  "short_name": "Pulse",
+  "description": "지수·환율·관심 종목을 한눈에 보는 개인 마켓 대시보드",
   "lang": "ko",
   "start_url": "./",
   "scope": "./",
