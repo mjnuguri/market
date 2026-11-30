@@ -18,7 +18,10 @@ const KR = { "005930": "삼성전자", "000660": "SK하이닉스", "373220": "LG
 const US = { AAPL: "애플", MSFT: "마이크로소프트", NVDA: "엔비디아", TSLA: "테슬라", AMZN: "아마존", GOOGL: "알파벳(구글)", META: "메타", NFLX: "넷플릭스", AMD: "AMD", AVGO: "브로드컴", TSM: "TSMC", PLTR: "팔란티어", COIN: "코인베이스", QQQ: "나스닥100 ETF(QQQ)", SPY: "S&P500 ETF(SPY)", VOO: "S&P500 ETF(VOO)", SCHD: "배당 ETF(SCHD)", SOXL: "반도체 3배(SOXL)", TQQQ: "나스닥 3배(TQQQ)", IONQ: "아이온큐", O: "리얼티인컴", KO: "코카콜라", DIS: "디즈니", NKE: "나이키", SBUX: "스타벅스", INTC: "인텔", MU: "마이크론", ARM: "ARM", ORCL: "오라클", CRM: "세일즈포스", ADBE: "어도비", UBER: "우버", JPM: "JP모건", V: "비자", MA: "마스터카드", BRK_B: "버크셔", LLY: "일라이릴리", NVO: "노보노디스크", COST: "코스트코", WMT: "월마트", MSTR: "마이크로스트래티지", SMCI: "슈퍼마이크로", RKLB: "로켓랩", SOFI: "소파이" };
 const NAMES = {}; INDICES.forEach(([s, n]) => NAMES[s] = n);
 const code6 = s => (s.match(/^(\d{6})\.(KS|KQ)$/) || [])[1];
-const krName = s => KR[code6(s) || s];
+// 한국거래소 상장 종목 전체(코스피·코스닥 약 2,700개, krx.json: [코드, 이름, KS|KQ])
+const KRX = new Map();
+fetch("krx.json?v=1").then(r => r.json()).then(L => { L.forEach(([c, n, m]) => KRX.set(c, [n, m])); if (S.search) onSearch(S.search); if (S.user) { if (S.view === "home") paintHome(); if (S.view === "pf") paintPf(); } }).catch(() => {});
+const krName = s => { const c = code6(s) || (/^\d{6}$/.test(s) ? s : null); return KR[c || s] || (c && KRX.has(c) ? KRX.get(c)[0] : undefined); };
 function nameOf(sym, q){ return NAMES[sym] || krName(sym) || US[sym] || (q && (q.short || q.name)) || sym; }
 const SUGGEST = ["005930", "000660", "NVDA", "AAPL", "TSLA", "QQQ", "035420", "MSFT"];
 
@@ -512,11 +515,15 @@ let sT = 0;
 function localSearch(q){
   const s = q.trim().toLowerCase(); if (!s) return [];
   const out = [];
-  Object.entries(KR).forEach(([c, n]) => { if (n.toLowerCase().includes(s) || c.startsWith(s)) out.push({ sym: c, name: n, ex: "한국" }); });
+  Object.entries(KR).forEach(([c, n]) => { if (n.toLowerCase().includes(s) || c.startsWith(s)) out.push({ sym: c, name: n, ex: KRX.has(c) ? (KRX.get(c)[1] === "KQ" ? "코스닥" : "코스피") : "한국 ETF" }); });
+  // 전체 상장 종목: 이름이 검색어로 시작하는 것 먼저, 그다음 포함하는 것
+  if (KRX.size) { const a = [], b = [], seen = new Set(out.map(x => x.sym));
+    KRX.forEach(([n, m], c) => { if (seen.has(c)) return; const ln = n.toLowerCase(); if (ln.startsWith(s) || c.startsWith(s)) a.push({ sym: c, name: n, ex: m === "KQ" ? "코스닥" : "코스피" }); else if (ln.includes(s)) b.push({ sym: c, name: n, ex: m === "KQ" ? "코스닥" : "코스피" }); });
+    out.push(...a.sort((x, y) => x.name.length - y.name.length), ...b.slice(0, 20)); }
   Object.entries(US).forEach(([c, n]) => { if (n.toLowerCase().includes(s) || c.toLowerCase().startsWith(s)) out.push({ sym: c.replace("_", "-"), name: n, ex: "미국" }); });
   INDICES.forEach(([c, n, sh]) => { if (n.toLowerCase().includes(s) || sh.toLowerCase().includes(s)) out.push({ sym: c, name: n, ex: "지수·기타" }); });
-  if (/^\d{6}$/.test(s) && !out.some(x => x.sym === s)) out.unshift({ sym: s, name: "종목코드 " + s, ex: "한국" });
-  return out.slice(0, 8);
+  if (/^\d{6}$/.test(s) && !out.some(x => x.sym === s)) out.unshift({ sym: s, name: KRX.has(s) ? KRX.get(s)[0] : "종목코드 " + s, ex: "한국" });
+  return out.slice(0, 10);
 }
 function paintSearch(){
   const el = $("#sres"); if (!el) return;
